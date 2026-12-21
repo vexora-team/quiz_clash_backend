@@ -364,6 +364,42 @@ def login(payload: LoginRequest, response: Response, db: Session = Depends(get_d
     return user
 
 
+@router.post(
+    "/admin-login",
+    response_model=UserProfileResponse,
+    dependencies=[Depends(rate_limit_auth("login"))],
+)
+def admin_login(payload: LoginRequest, response: Response, db: Session = Depends(get_db)):
+    """Authenticate an admin user against the users table and set httpOnly JWT cookies."""
+    email = payload.email.strip().lower()
+    user = db.query(User).filter(User.email == email).first()
+
+    if not user:
+        raise api_error(401, "INVALID_CREDENTIALS", "Invalid email or password.")
+
+    if not user.is_active:
+        raise api_error(403, "ACCOUNT_DISABLED", "This account has been deactivated.")
+
+    if not user.password_hash:
+        raise api_error(
+            401,
+            "OAUTH_ACCOUNT_USE_GOOGLE",
+            "This account uses Google Sign-In. Please continue with Google.",
+        )
+
+    if not verify_password(payload.password, user.password_hash):
+        raise api_error(401, "INVALID_CREDENTIALS", "Invalid email or password.")
+
+    if user.email_verified_at is None:
+        raise api_error(403, "EMAIL_NOT_VERIFIED", "Please verify your email address before logging in.")
+
+    if user.role != "admin":
+        raise api_error(403, "ADMIN_REQUIRED", "Administrator privileges are required to sign in here.")
+
+    set_auth_cookies(response, user_id=user.id, role=user.role)
+    return user
+
+
 @router.post("/refresh", response_model=UserProfileResponse)
 def refresh_session(request: Request, response: Response, db: Session = Depends(get_db)):
     """Rotate httpOnly access and refresh cookies using the refresh cookie."""

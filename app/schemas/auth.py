@@ -55,6 +55,7 @@ class UserProfileResponse(BaseModel):
     is_active: bool
     coins: float = 100.0
     email_verified_at: Optional[datetime] = None
+    created_at: Optional[datetime] = None
     has_password: bool = True
     oauth_providers: List[str] = Field(default_factory=list)
 

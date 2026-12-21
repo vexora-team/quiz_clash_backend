@@ -388,3 +388,46 @@ class PaymentRequest(Base):
     # Relationships
     user = relationship("User", foreign_keys=[user_id])
     reviewer = relationship("User", foreign_keys=[reviewed_by])
+
+
+class CoinPackage(Base):
+    __tablename__ = "coin_packages"
+
+    id = Column(Integer, primary_key=True, index=True)
+    slug = Column(String(64), unique=True, index=True, nullable=False)
+    name = Column(String(100), nullable=False)
+    subtitle = Column(String(255), nullable=False, default="")
+    coins = Column(Integer, nullable=False)
+    price_mmk = Column(Integer, nullable=False)
+    badge = Column(String(40), nullable=False, default="")
+    badge_tone = Column(String(20), nullable=False, default="none")  # "none" | "primary" | "dark"
+    featured = Column(Boolean, nullable=False, default=False)
+    perks_json = Column(Text, nullable=False, default="[]")
+    is_active = Column(Boolean, nullable=False, default=True)
+    sort_order = Column(Integer, nullable=False, default=0)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+    updated_at = Column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+    )
+
+
+class PaymentMethod(Base):
+    __tablename__ = "payment_methods"
+
+    id = Column(Integer, primary_key=True, index=True)
+    provider_key = Column(String(32), unique=True, index=True, nullable=False)
+    name = Column(String(80), nullable=False)
+    account_name = Column(String(120), nullable=False)
+    account_number = Column(String(60), nullable=False)
+    qr_image = Column(Text, nullable=True)  # base64 data URL of admin receiving QR code
+    note = Column(String(255), nullable=False, default="")
+    accent_color = Column(String(20), nullable=False, default="#3B62D6")
+    is_active = Column(Boolean, nullable=False, default=True)
+    sort_order = Column(Integer, nullable=False, default=0)
+    updated_at = Column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+    )
