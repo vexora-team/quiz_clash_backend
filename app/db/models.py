@@ -17,6 +17,11 @@ class User(Base):
     avatar_url = Column(String(500), nullable=True)
     role = Column(String(20), nullable=False, default="user")  # "user" | "admin"
     is_active = Column(Boolean, nullable=False, default=True)
+    account_status = Column(String(20), nullable=False, default="active")  # "active" | "suspended" | "banned"
+    restriction_reason = Column(Text, nullable=True)
+    restriction_days = Column(Integer, nullable=True)
+    suspended_until = Column(DateTime(timezone=True), nullable=True)
+    restricted_at = Column(DateTime(timezone=True), nullable=True)
     coins = Column(Float, nullable=False, default=100.0)
     email_verified_at = Column(DateTime(timezone=True), nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())

@@ -12,6 +12,15 @@ class AdminUserUpdate(BaseModel):
     is_active: Optional[bool] = None
 
 
+class AdminSuspendUserRequest(BaseModel):
+    days: int = Field(..., ge=1, le=365)
+    reason: str = Field(..., min_length=2, max_length=500)
+
+
+class AdminBanUserRequest(BaseModel):
+    reason: str = Field(..., min_length=2, max_length=500)
+
+
 class AdminQuizSummary(BaseModel):
     id: str
     title: str
@@ -28,6 +37,8 @@ class AdminStatsResponse(BaseModel):
     active_users: int
     verified_users: int
     admin_users: int
+    suspended_users: int = 0
+    banned_users: int = 0
     total_quizzes: int
     total_attempts: int
 

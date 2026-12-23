@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session, selectinload
 from app.core.config import settings
 from app.core.deps import require_admin
 from app.core.ids import parse_prefixed_id
+from app.core.restrictions import get_active_restriction
 from app.core.security import api_error
 from app.db.models import (
     Attempt,
@@ -27,6 +28,7 @@ from app.db.models import (
 from app.db.session import get_db
 from app.schemas.admin import (
     AdminAnalyticsResponse,
+    AdminBanUserRequest,
     AdminCoinPackageCreate,
     AdminCoinPackageResponse,
     AdminCoinPackageUpdate,
@@ -37,6 +39,7 @@ from app.schemas.admin import (
     AdminPaymentMethodUpdate,
     AdminQuizSummary,
     AdminStatsResponse,
+    AdminSuspendUserRequest,
     AdminSystemConfigResponse,
     AdminUserUpdate,
 )
@@ -135,7 +138,94 @@ def list_users(
                 User.display_name.ilike(pattern),
             )
         )
-    return query.order_by(User.id.asc()).all()
+    users = query.order_by(User.id.asc()).all()
+    for u in users:
+        if u.account_status == "suspended" and u.suspended_until is not None:
+            get_active_restriction(u, db)
+    return users
+
+
+@router.post("/users/{user_id}/suspend", response_model=UserProfileResponse)
+def suspend_user(
+    user_id: int,
+    payload: AdminSuspendUserRequest,
+    db: Session = Depends(get_db),
+):
+    """Temporarily suspend a user for N days with a required reason."""
+    target = db.query(User).filter(User.id == user_id).first()
+    if not target:
+        raise api_error(404, "NOT_FOUND", "User not found.")
+
+    if target.role == "admin" and target.is_active:
+        if _count_other_active_admins(db, exclude_user_id=target.id) == 0:
+            raise api_error(
+                400,
+                "FORBIDDEN",
+                "Cannot suspend the last active admin.",
+            )
+
+    now = datetime.now(timezone.utc)
+    target.account_status = "suspended"
+    target.is_active = False
+    target.restriction_reason = payload.reason.strip()
+    target.restriction_days = payload.days
+    target.suspended_until = now + timedelta(days=payload.days)
+    target.restricted_at = now
+    db.commit()
+    db.refresh(target)
+    return target
+
+
+@router.post("/users/{user_id}/ban", response_model=UserProfileResponse)
+def ban_user(
+    user_id: int,
+    payload: AdminBanUserRequest,
+    db: Session = Depends(get_db),
+):
+    """Ban a user indefinitely with a required reason until an admin reviews and restores them."""
+    target = db.query(User).filter(User.id == user_id).first()
+    if not target:
+        raise api_error(404, "NOT_FOUND", "User not found.")
+
+    if target.role == "admin" and target.is_active:
+        if _count_other_active_admins(db, exclude_user_id=target.id) == 0:
+            raise api_error(
+                400,
+                "FORBIDDEN",
+                "Cannot ban the last active admin.",
+            )
+
+    now = datetime.now(timezone.utc)
+    target.account_status = "banned"
+    target.is_active = False
+    target.restriction_reason = payload.reason.strip()
+    target.restriction_days = None
+    target.suspended_until = None
+    target.restricted_at = now
+    db.commit()
+    db.refresh(target)
+    return target
+
+
+@router.post("/users/{user_id}/restore", response_model=UserProfileResponse)
+def restore_user(
+    user_id: int,
+    db: Session = Depends(get_db),
+):
+    """Unsuspend or unban a user after admin review and restore active access."""
+    target = db.query(User).filter(User.id == user_id).first()
+    if not target:
+        raise api_error(404, "NOT_FOUND", "User not found.")
+
+    target.account_status = "active"
+    target.is_active = True
+    target.restriction_reason = None
+    target.restriction_days = None
+    target.suspended_until = None
+    target.restricted_at = None
+    db.commit()
+    db.refresh(target)
+    return target
 
 
 @router.patch("/users/{user_id}", response_model=UserProfileResponse)
@@ -165,6 +255,14 @@ def update_user(
 
     target.role = new_role
     target.is_active = new_active
+    if new_active:
+        target.account_status = "active"
+        target.restriction_reason = None
+        target.restriction_days = None
+        target.suspended_until = None
+        target.restricted_at = None
+    elif target.account_status == "active":
+        target.account_status = "suspended"
     db.commit()
     db.refresh(target)
     return target
@@ -240,6 +338,8 @@ def get_admin_stats(db: Session = Depends(get_db)):
         active_users=db.query(User).filter(User.is_active.is_(True)).count(),
         verified_users=db.query(User).filter(User.email_verified_at.isnot(None)).count(),
         admin_users=db.query(User).filter(User.role == "admin", User.is_active.is_(True)).count(),
+        suspended_users=db.query(User).filter(User.account_status == "suspended").count(),
+        banned_users=db.query(User).filter(User.account_status == "banned").count(),
         total_quizzes=db.query(Quiz).count(),
         total_attempts=db.query(Attempt).count(),
     )

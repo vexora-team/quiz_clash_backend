@@ -53,6 +53,11 @@ class UserProfileResponse(BaseModel):
     avatar_url: Optional[str] = None
     role: Literal["user", "admin"]
     is_active: bool
+    account_status: str = "active"
+    restriction_reason: Optional[str] = None
+    restriction_days: Optional[int] = None
+    suspended_until: Optional[datetime] = None
+    restricted_at: Optional[datetime] = None
     coins: float = 100.0
     email_verified_at: Optional[datetime] = None
     created_at: Optional[datetime] = None

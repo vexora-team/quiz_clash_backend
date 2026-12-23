@@ -7,6 +7,7 @@ from fastapi import Depends, Request
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.core.restrictions import raise_if_user_restricted
 from app.core.security import api_error, decode_token
 from app.db.models import User
 from app.db.session import get_db
@@ -27,8 +28,7 @@ def _load_authenticated_user(request: Request, db: Session) -> Optional[User]:
     if not user:
         raise api_error(401, "UNAUTHORIZED", "User account no longer exists.")
 
-    if not user.is_active:
-        raise api_error(403, "ACCOUNT_DISABLED", "This account has been deactivated.")
+    raise_if_user_restricted(user, db)
 
     if user.email_verified_at is None:
         raise api_error(403, "EMAIL_NOT_VERIFIED", "Please verify your email address first.")

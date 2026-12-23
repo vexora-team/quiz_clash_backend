@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.deps import get_current_user
 from app.core.rate_limit import rate_limit_auth
+from app.core.restrictions import get_active_restriction, raise_if_user_restricted
 from app.core.security import (
     api_error,
     clear_auth_cookies,
@@ -344,9 +345,6 @@ def login(payload: LoginRequest, response: Response, db: Session = Depends(get_d
     if not user:
         raise api_error(401, "INVALID_CREDENTIALS", "Invalid email or password.")
 
-    if not user.is_active:
-        raise api_error(403, "ACCOUNT_DISABLED", "This account has been deactivated.")
-
     if not user.password_hash:
         raise api_error(
             401,
@@ -356,6 +354,8 @@ def login(payload: LoginRequest, response: Response, db: Session = Depends(get_d
 
     if not verify_password(payload.password, user.password_hash):
         raise api_error(401, "INVALID_CREDENTIALS", "Invalid email or password.")
+
+    raise_if_user_restricted(user, db)
 
     if user.email_verified_at is None:
         raise api_error(403, "EMAIL_NOT_VERIFIED", "Please verify your email address before logging in.")
@@ -377,9 +377,6 @@ def admin_login(payload: LoginRequest, response: Response, db: Session = Depends
     if not user:
         raise api_error(401, "INVALID_CREDENTIALS", "Invalid email or password.")
 
-    if not user.is_active:
-        raise api_error(403, "ACCOUNT_DISABLED", "This account has been deactivated.")
-
     if not user.password_hash:
         raise api_error(
             401,
@@ -389,6 +386,8 @@ def admin_login(payload: LoginRequest, response: Response, db: Session = Depends
 
     if not verify_password(payload.password, user.password_hash):
         raise api_error(401, "INVALID_CREDENTIALS", "Invalid email or password.")
+
+    raise_if_user_restricted(user, db)
 
     if user.email_verified_at is None:
         raise api_error(403, "EMAIL_NOT_VERIFIED", "Please verify your email address before logging in.")
@@ -416,9 +415,9 @@ def refresh_session(request: Request, response: Response, db: Session = Depends(
     user = db.query(User).filter(User.id == user_id).first()
     if not user:
         raise api_error(401, "UNAUTHORIZED", "User account no longer exists.")
-    if not user.is_active:
+    if get_active_restriction(user, db) is not None:
         clear_auth_cookies(response)
-        raise api_error(403, "ACCOUNT_DISABLED", "This account has been deactivated.")
+        raise_if_user_restricted(user, db)
     if user.email_verified_at is None:
         clear_auth_cookies(response)
         raise api_error(403, "EMAIL_NOT_VERIFIED", "Please verify your email address first.")
