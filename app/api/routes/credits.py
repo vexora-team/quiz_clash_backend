@@ -3,13 +3,14 @@ API routes for user coin balance, credit top-up packs, monthly free coins,
 and Myanmar bank payment requests (KBZPay, AYA Pay, UAB Pay) with admin review.
 """
 from datetime import datetime, timezone
+import json
 from typing import List, Optional
 from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.orm import Session, selectinload
 
 from app.core.deps import get_current_user, require_admin
 from app.core.errors import api_error
-from app.db.models import CreditTransaction, PaymentRequest, User
+from app.db.models import CoinPackage, CreditTransaction, PaymentMethod, PaymentRequest, User
 from app.db.session import get_db
 from app.schemas.credits import (
     CreditActionResponse,
@@ -20,11 +21,8 @@ from app.schemas.credits import (
     PaymentReviewAction,
 )
 from app.services.credits import (
-    CREDIT_PACKS,
-    CREDIT_PACKS_BY_ID,
     MMK_PER_COIN,
     MONTHLY_BONUS_COINS,
-    PAYMENT_METHODS,
     add_coins,
     get_monthly_bonus_status,
     round_coins,
@@ -57,12 +55,49 @@ def _serialize_payment_request(req: PaymentRequest) -> dict:
     }
 
 
+def _serialize_db_pack(pkg: CoinPackage) -> dict:
+    try:
+        parsed_perks = json.loads(pkg.perks_json or "[]")
+        perks = (
+            [str(item) for item in parsed_perks if str(item).strip()]
+            if isinstance(parsed_perks, list)
+            else []
+        )
+    except Exception:
+        perks = []
+    return {
+        "id": pkg.slug,
+        "db_id": pkg.id,
+        "name": pkg.name,
+        "subtitle": pkg.subtitle or "",
+        "coins": float(pkg.coins),
+        "amount_mmk": int(pkg.price_mmk),
+        "price_label": f"{int(pkg.price_mmk):,} MMK",
+        "badge": pkg.badge or None,
+        "badge_tone": pkg.badge_tone or "none",
+        "featured": bool(pkg.featured),
+        "perks": perks,
+    }
+
+
+def _serialize_db_method(method: PaymentMethod) -> dict:
+    return {
+        "id": method.provider_key,
+        "name": method.name,
+        "account_name": method.account_name,
+        "account_number": method.account_number,
+        "qr_image": method.qr_image,
+        "note": method.note or "",
+        "accent_color": method.accent_color or "#3B62D6",
+    }
+
+
 @router.get("/credits", response_model=CreditsOverviewResponse)
 def get_credits_overview(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Return current coin balance, payment methods, credit packs, monthly bonus status, and recent transactions."""
+    """Return current coin balance, active DB payment methods, active DB coin packs, monthly bonus status, and recent transactions."""
     available, next_at = get_monthly_bonus_status(db, current_user.id)
     transactions = (
         db.query(CreditTransaction)
@@ -71,14 +106,26 @@ def get_credits_overview(
         .limit(20)
         .all()
     )
+    active_packs = (
+        db.query(CoinPackage)
+        .filter(CoinPackage.is_active.is_(True))
+        .order_by(CoinPackage.sort_order.asc(), CoinPackage.id.asc())
+        .all()
+    )
+    active_methods = (
+        db.query(PaymentMethod)
+        .filter(PaymentMethod.is_active.is_(True))
+        .order_by(PaymentMethod.sort_order.asc(), PaymentMethod.id.asc())
+        .all()
+    )
     return {
         "coins": round_coins(current_user.coins if current_user.coins is not None else 0.0),
         "monthly_bonus_amount": MONTHLY_BONUS_COINS,
         "monthly_bonus_available": available,
         "next_monthly_bonus_at": next_at,
         "mmk_per_coin": MMK_PER_COIN,
-        "payment_methods": PAYMENT_METHODS,
-        "packs": CREDIT_PACKS,
+        "payment_methods": [_serialize_db_method(m) for m in active_methods],
+        "packs": [_serialize_db_pack(p) for p in active_packs],
         "transactions": transactions,
     }
 
@@ -89,17 +136,28 @@ def topup_credits(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Refill coins by redeeming a credit pack."""
-    pack = CREDIT_PACKS_BY_ID.get(payload.pack_id)
-    if pack is None:
+    """Refill coins by redeeming an active database coin package."""
+    pack_key = payload.pack_id.strip()
+    pkg = (
+        db.query(CoinPackage)
+        .filter(CoinPackage.slug == pack_key, CoinPackage.is_active.is_(True))
+        .first()
+    )
+    if pkg is None and pack_key.isdigit():
+        pkg = (
+            db.query(CoinPackage)
+            .filter(CoinPackage.id == int(pack_key), CoinPackage.is_active.is_(True))
+            .first()
+        )
+    if pkg is None:
         raise api_error(404, "CREDIT_PACK_NOT_FOUND", "Selected credit pack was not found.")
 
     tx = add_coins(
         db=db,
         user=current_user,
-        amount=pack["coins"],
+        amount=float(pkg.coins),
         kind="topup",
-        description=f"Credit top-up: {pack['name']} (+{pack['coins']:g} coins)",
+        description=f"Credit top-up: {pkg.name} (+{pkg.coins:g} coins)",
     )
     db.commit()
     db.refresh(current_user)
@@ -107,8 +165,8 @@ def topup_credits(
 
     return {
         "coins": round_coins(current_user.coins),
-        "added": pack["coins"],
-        "message": f"Added {pack['coins']:g} coins from {pack['name']}.",
+        "added": float(pkg.coins),
+        "message": f"Added {pkg.coins:g} coins from {pkg.name}.",
         "transaction": tx,
     }
 
@@ -156,7 +214,23 @@ def submit_payment_request(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Submit a KBZPay / AYA Pay / UAB Pay payment slip for admin verification."""
+    """Submit a QR payment slip for an active database payment method."""
+    provider_key = payload.provider.strip().lower()
+    active_method = (
+        db.query(PaymentMethod)
+        .filter(
+            PaymentMethod.provider_key == provider_key,
+            PaymentMethod.is_active.is_(True),
+        )
+        .first()
+    )
+    if active_method is None:
+        raise api_error(
+            400,
+            "PAYMENT_METHOD_UNAVAILABLE",
+            "Selected payment method is currently unavailable.",
+        )
+
     clean_tx_id = payload.transaction_id.strip()
     existing = (
         db.query(PaymentRequest)
@@ -187,7 +261,7 @@ def submit_payment_request(
 
     req = PaymentRequest(
         user_id=current_user.id,
-        provider=payload.provider,
+        provider=active_method.provider_key,
         coins=round_coins(payload.coins),
         amount_mmk=int(payload.amount_mmk),
         sender_name=payload.sender_name.strip(),
@@ -269,11 +343,21 @@ def admin_approve_payment_request(
     if target_user is None:
         raise api_error(404, "USER_NOT_FOUND", "Target user not found.")
 
-    provider_label = {
-        "kbzpay": "KBZPay",
-        "ayapay": "AYA Pay",
-        "uabpay": "UAB Pay",
-    }.get(req.provider, req.provider.upper())
+    method_row = (
+        db.query(PaymentMethod)
+        .filter(PaymentMethod.provider_key == req.provider)
+        .first()
+    )
+    provider_label = (
+        method_row.name
+        if method_row is not None
+        else {
+            "kbzpay": "KBZPay",
+            "wavepay": "WavePay",
+            "ayapay": "AYA Pay",
+            "uabpay": "UAB Pay",
+        }.get(req.provider, req.provider.upper())
+    )
 
     add_coins(
         db=db,

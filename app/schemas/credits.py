@@ -8,18 +8,26 @@ from pydantic import BaseModel, ConfigDict, Field
 
 class CreditPackResponse(BaseModel):
     id: str
+    db_id: Optional[int] = None
     name: str
+    subtitle: str = ""
     coins: float
     amount_mmk: int = 0
     price_label: str
     badge: Optional[str] = None
+    badge_tone: str = "none"
+    featured: bool = False
+    perks: List[str] = Field(default_factory=list)
 
 
 class PaymentMethodInfo(BaseModel):
-    id: Literal["kbzpay", "ayapay", "uabpay"]
+    id: str
     name: str
     account_name: str
     account_number: str
+    qr_image: Optional[str] = None
+    note: str = ""
+    accent_color: str = "#3B62D6"
 
 
 class CreditTransactionResponse(BaseModel):
@@ -56,9 +64,9 @@ class CreditActionResponse(BaseModel):
 
 
 class PaymentRequestCreate(BaseModel):
-    provider: Literal["kbzpay", "ayapay", "uabpay"]
-    coins: float = Field(..., ge=10, le=10000)
-    amount_mmk: int = Field(..., ge=500, le=10000000)
+    provider: str = Field(..., min_length=2, max_length=32)
+    coins: float = Field(..., ge=1, le=100000)
+    amount_mmk: int = Field(..., ge=100, le=100000000)
     sender_name: str = Field(..., min_length=1, max_length=120)
     sender_phone: str = Field(..., min_length=5, max_length=40)
     transaction_id: str = Field(..., min_length=4, max_length=120)
