@@ -24,6 +24,7 @@ from app.db.models import (
     PaymentRequest,
     Quiz,
     User,
+    UserSettings,
 )
 from app.db.session import get_db
 from app.schemas.admin import (
@@ -37,6 +38,7 @@ from app.schemas.admin import (
     AdminPackageBreakdownItem,
     AdminPaymentMethodResponse,
     AdminPaymentMethodUpdate,
+    AdminProfileUpdate,
     AdminQuizSummary,
     AdminStatsResponse,
     AdminSuspendUserRequest,
@@ -120,6 +122,59 @@ def _slugify(name: str) -> str:
 @router.get("/me", response_model=UserProfileResponse)
 def get_admin_me(current_admin: User = Depends(require_admin)):
     """Return the authenticated administrator profile verified from the database."""
+    return current_admin
+
+
+@router.patch("/profile", response_model=UserProfileResponse)
+def update_admin_profile(
+    payload: AdminProfileUpdate,
+    current_admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    """Update the authenticated admin's name, email, avatar, theme, and language."""
+    if payload.display_name is not None:
+        cleaned_name = payload.display_name.strip()
+        if not cleaned_name:
+            raise api_error(400, "VALIDATION_ERROR", "Display name cannot be empty.")
+        current_admin.display_name = cleaned_name
+
+    if payload.email is not None:
+        normalized_email = str(payload.email).strip().lower()
+        if normalized_email != current_admin.email.lower():
+            existing = (
+                db.query(User)
+                .filter(User.email.ilike(normalized_email), User.id != current_admin.id)
+                .first()
+            )
+            if existing is not None:
+                raise api_error(
+                    409,
+                    "EMAIL_ALREADY_EXISTS",
+                    "An account with this email already exists.",
+                )
+            current_admin.email = normalized_email
+
+    if "avatar_url" in payload.model_fields_set:
+        current_admin.avatar_url = payload.avatar_url
+
+    if payload.theme is not None or payload.ui_language is not None:
+        user_settings = (
+            db.query(UserSettings)
+            .filter(UserSettings.user_id == current_admin.id)
+            .first()
+        )
+        if user_settings is None:
+            user_settings = UserSettings(user_id=current_admin.id)
+            db.add(user_settings)
+            db.flush()
+        if payload.theme is not None:
+            user_settings.theme = payload.theme
+        if payload.ui_language is not None:
+            user_settings.ui_language = payload.ui_language
+        user_settings.updated_at = datetime.now(timezone.utc)
+
+    db.commit()
+    db.refresh(current_admin)
     return current_admin
 
 

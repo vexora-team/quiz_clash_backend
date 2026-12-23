@@ -2,9 +2,52 @@
 Pydantic schemas for admin management, analytics, coin packages, payment methods, and system config.
 """
 from datetime import datetime
+import re
 from typing import List, Literal, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, EmailStr, Field, field_validator
+
+from app.core.language import normalize_language
+from app.schemas.settings import ALLOWED_PRESET_AVATARS
+
+DATA_IMAGE_AVATAR_RE = re.compile(
+    r"^data:image/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$"
+)
+MAX_AVATAR_DATA_URL_LEN = 300_000
+
+
+class AdminProfileUpdate(BaseModel):
+    display_name: Optional[str] = Field(default=None, min_length=1, max_length=100)
+    email: Optional[EmailStr] = None
+    avatar_url: Optional[str] = Field(default=None, max_length=MAX_AVATAR_DATA_URL_LEN)
+    theme: Optional[Literal["light", "dark", "system"]] = None
+    ui_language: Optional[str] = None
+
+    @field_validator("avatar_url")
+    @classmethod
+    def validate_avatar_url(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        cleaned = v.strip()
+        if cleaned == "":
+            return None
+        if cleaned in ALLOWED_PRESET_AVATARS:
+            return cleaned
+        if DATA_IMAGE_AVATAR_RE.match(cleaned):
+            return cleaned
+        raise ValueError(
+            "avatar_url must be a preset avatar or a valid PNG/JPEG/WebP image."
+        )
+
+    @field_validator("ui_language")
+    @classmethod
+    def validate_ui_language(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        raw = v.strip().lower()
+        if raw not in ("en", "mm", "my"):
+            raise ValueError("ui_language must be 'en' or 'mm'.")
+        return normalize_language(raw)
 
 
 class AdminUserUpdate(BaseModel):

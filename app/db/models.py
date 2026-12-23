@@ -14,7 +14,7 @@ class User(Base):
     email = Column(String(255), unique=True, index=True, nullable=False)
     password_hash = Column(String(255), nullable=True)
     display_name = Column(String(100), nullable=False, default="User")
-    avatar_url = Column(String(500), nullable=True)
+    avatar_url = Column(Text, nullable=True)
     role = Column(String(20), nullable=False, default="user")  # "user" | "admin"
     is_active = Column(Boolean, nullable=False, default=True)
     account_status = Column(String(20), nullable=False, default="active")  # "active" | "suspended" | "banned"

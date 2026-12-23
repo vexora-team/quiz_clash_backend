@@ -2,10 +2,15 @@
 Pydantic schemas for user settings & account management (Phase 8).
 """
 from datetime import datetime
+import re
 from typing import Any, Dict, List, Literal, Optional
 from pydantic import BaseModel, Field, field_validator
 
 from app.core.language import normalize_language
+
+DATA_IMAGE_AVATAR_RE = re.compile(
+    r"^data:image/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$"
+)
 
 ThemeType = Literal["light", "dark", "system"]
 DifficultyType = Literal["Mixed", "Foundational", "Advanced"]
@@ -39,7 +44,7 @@ class UserSettingsResponse(BaseModel):
 
 class UserSettingsUpdate(BaseModel):
     display_name: Optional[str] = Field(default=None, min_length=1, max_length=100)
-    avatar_url: Optional[str] = Field(default=None, max_length=64)
+    avatar_url: Optional[str] = Field(default=None, max_length=300000)
     theme: Optional[ThemeType] = None
     ui_language: Optional[str] = None
     default_questions: Optional[int] = None
@@ -58,11 +63,13 @@ class UserSettingsUpdate(BaseModel):
         cleaned = v.strip()
         if cleaned == "":
             return None
-        if cleaned not in ALLOWED_PRESET_AVATARS:
-            raise ValueError(
-                f"avatar_url must be one of the preset avatars: {', '.join(ALLOWED_PRESET_AVATARS)}."
-            )
-        return cleaned
+        if cleaned in ALLOWED_PRESET_AVATARS:
+            return cleaned
+        if DATA_IMAGE_AVATAR_RE.match(cleaned):
+            return cleaned
+        raise ValueError(
+            "avatar_url must be a preset avatar or a valid PNG/JPEG/WebP image."
+        )
 
     @field_validator("ui_language")
     @classmethod
